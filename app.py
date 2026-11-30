@@ -35,7 +35,7 @@ def get_local_ip():
         except Exception:
             pass
 
-    return '127.0.0.1'
+    return '192.168.0.100'
 
 def normalize_phone(phone_str):
     """Normalize phone number to digits only (e.g. +91 98765-43210 -> 919876543210)."""

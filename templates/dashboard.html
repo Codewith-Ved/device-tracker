@@ -516,6 +516,17 @@
           <span>📲 Connect Physical Phone</span>
           <span style="font-size: 0.7rem; color: var(--success);" id="paired-indicator">Ready</span>
         </div>
+
+        <!-- Pairing Mode Selector -->
+        <div style="display: flex; gap: 6px; margin-bottom: 8px;">
+          <button class="btn btn-outline" id="btn-mode-wifi" style="font-size: 0.75rem; padding: 6px; flex: 1; border-color: #38bdf8; color: #38bdf8; font-weight: 700;">
+            🏠 Local Wi-Fi (Laptop)
+          </button>
+          <button class="btn btn-outline" id="btn-mode-cloud" style="font-size: 0.75rem; padding: 6px; flex: 1; font-weight: 700;">
+            🌐 Cloud (Render)
+          </button>
+        </div>
+
         <p style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 6px;">
           Scan with your phone's camera to transmit live GPS coordinates:
         </p>
@@ -539,7 +550,7 @@
         </div>
 
         <div style="font-size: 0.72rem; color: #fbbf24; background: rgba(245, 158, 11, 0.1); padding: 6px 8px; border-radius: 6px;">
-          💡 <strong>Tip:</strong> Open the link on your mobile phone, grant location permission, and watch live telemetry stream here.
+          💡 <strong>Tip:</strong> If using Local Wi-Fi and prompted with "Connection not private", tap <em>Advanced ➔ Proceed</em>, then tap <em>Allow</em> for Location.
         </div>
       </div>
 
@@ -817,27 +828,49 @@
     // -------------------------------------------------------------
     // Setup Pairing QR, Mobile URL, and WhatsApp Share
     // -------------------------------------------------------------
-    async function setupPairingUI(journeyId, phoneNumber = "") {
-      const infoRes = await fetch('/api/server_info');
-      const info = await infoRes.json();
+    let currentPairingMode = 'wifi'; // 'wifi' or 'cloud'
+    let currentPairingJourneyId = null;
+    let currentPairingPhone = "";
+    let serverInfoData = null;
 
-      // Cloud URL works on any phone (cellular or Wi-Fi) with trusted SSL certificates
-      const isLocalHost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-      const cloudBase = info.cloud_url || 'https://device-tracker-ezlc.onrender.com';
-      const mobileBase = isLocalHost ? cloudBase : info.base_url;
+    function renderPairingCode() {
+      if (!serverInfoData || !currentPairingJourneyId) return;
 
-      let trackingUrl = `${mobileBase}/track/${journeyId}`;
-      if (phoneNumber) {
-        trackingUrl = `${mobileBase}/track?phone=${encodeURIComponent(phoneNumber)}`;
+      const isCloud = currentPairingMode === 'cloud';
+      const base = isCloud 
+        ? (serverInfoData.cloud_url || 'https://device-tracker-ezlc.onrender.com') 
+        : `https://${serverInfoData.local_ip}:${serverInfoData.port}`;
+
+      let trackingUrl = `${base}/track/${currentPairingJourneyId}`;
+      if (currentPairingPhone) {
+        trackingUrl = `${base}/track?phone=${encodeURIComponent(currentPairingPhone)}`;
       }
-      
-      document.getElementById('pairing-card').style.display = 'block';
-      document.getElementById('telemetry-card').style.display = 'block';
-      document.getElementById('emergency-card').style.display = 'block';
+
       document.getElementById('mobile-url-text').innerHTML = `
-        <div style="margin-bottom: 4px;"><strong>Target URL:</strong> <a href="${trackingUrl}" target="_blank" style="color: #38bdf8;">${trackingUrl}</a></div>
-        ${isLocalHost ? '<div style="font-size:0.7rem; color:#94a3b8;">(Encoded for cloud deployment so your phone connects over 4G/5G)</div>' : ''}
+        <div style="margin-bottom: 4px;"><strong>Target (${isCloud ? 'Cloud 4G/5G' : 'Local Wi-Fi'}):</strong><br><a href="${trackingUrl}" target="_blank" style="color: #38bdf8; word-break: break-all;">${trackingUrl}</a></div>
+        ${!isCloud ? '<div style="font-size:0.7rem; color:#facc15;">⚠️ Ensure phone is on the same Wi-Fi. If prompted with SSL warning, tap <em>Advanced ➔ Proceed</em>.</div>' : '<div style="font-size:0.7rem; color:#34d399;">✓ Works on any mobile network (4G/5G/Wi-Fi).</div>'}
       `;
+
+      // Update button toggle styling
+      const btnWifi = document.getElementById('btn-mode-wifi');
+      const btnCloud = document.getElementById('btn-mode-cloud');
+      if (btnWifi && btnCloud) {
+        if (isCloud) {
+          btnCloud.style.borderColor = '#38bdf8';
+          btnCloud.style.color = '#38bdf8';
+          btnCloud.style.background = 'rgba(56, 189, 248, 0.15)';
+          btnWifi.style.borderColor = 'var(--card-border)';
+          btnWifi.style.color = 'var(--text-muted)';
+          btnWifi.style.background = 'transparent';
+        } else {
+          btnWifi.style.borderColor = '#38bdf8';
+          btnWifi.style.color = '#38bdf8';
+          btnWifi.style.background = 'rgba(56, 189, 248, 0.15)';
+          btnCloud.style.borderColor = 'var(--card-border)';
+          btnCloud.style.color = 'var(--text-muted)';
+          btnCloud.style.background = 'transparent';
+        }
+      }
 
       // Render QR Code
       const qrEl = document.getElementById('qrcode');
@@ -867,10 +900,43 @@
       // WhatsApp 1-Click Share
       document.getElementById('btn-whatsapp-share').onclick = () => {
         const msg = encodeURIComponent(`🚨 Smart Journey Device Tracker:\nPlease tap this link to begin streaming live GPS for journey tracking:\n${trackingUrl}`);
-        const cleanPhone = (phoneNumber || '').replace(/[^0-9]/g, '');
+        const cleanPhone = (currentPairingPhone || '').replace(/[^0-9]/g, '');
         const waUrl = cleanPhone ? `https://api.whatsapp.com/send?phone=${cleanPhone}&text=${msg}` : `https://api.whatsapp.com/send?text=${msg}`;
         window.open(waUrl, '_blank');
       };
+    }
+
+    async function setupPairingUI(journeyId, phoneNumber = "") {
+      currentPairingJourneyId = journeyId;
+      currentPairingPhone = phoneNumber;
+
+      if (!serverInfoData) {
+        const infoRes = await fetch('/api/server_info');
+        serverInfoData = await infoRes.json();
+      }
+
+      document.getElementById('pairing-card').style.display = 'block';
+      document.getElementById('telemetry-card').style.display = 'block';
+      document.getElementById('emergency-card').style.display = 'block';
+
+      renderPairingCode();
+    }
+
+    // Pairing Mode Click Handlers
+    const btnModeWifi = document.getElementById('btn-mode-wifi');
+    if (btnModeWifi) {
+      btnModeWifi.addEventListener('click', () => {
+        currentPairingMode = 'wifi';
+        renderPairingCode();
+      });
+    }
+
+    const btnModeCloud = document.getElementById('btn-mode-cloud');
+    if (btnModeCloud) {
+      btnModeCloud.addEventListener('click', () => {
+        currentPairingMode = 'cloud';
+        renderPairingCode();
+      });
     }
 
     // Telemetry Test Simulation Listeners
