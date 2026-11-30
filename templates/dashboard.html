@@ -469,45 +469,47 @@
       </div>
 
       <!-- Quick Setup / New Journey Form -->
-      <div class="card" id="journey-config-card">
+      <div class="card" id="journey-config-card" style="border: 2px solid #0284c7;">
         <div class="card-title">
-          <span>Configure Journey & Route</span>
-          <span style="font-size: 0.7rem; color: var(--accent);">Real GPS</span>
+          <span>🚀 New Journey & Device Tracker</span>
+          <span style="font-size: 0.72rem; color: #38bdf8;">Custom Route & Google Maps</span>
         </div>
         
         <div class="form-group">
-          <label class="form-label">Phone Number to Track (Requirement #2)</label>
-          <input type="tel" class="form-input" id="input-phone-number" placeholder="+91 9876543210" value="+91 9876543210" />
+          <label class="form-label">Phone Number to Track (Primary Key)</label>
+          <input type="tel" class="form-input" id="input-phone-number" placeholder="Enter 10-digit mobile number, e.g. 9284523963" value="9284523963" />
         </div>
 
         <div class="form-group">
           <label class="form-label">Device / Driver Name</label>
-          <input type="text" class="form-input" id="input-device-name" value="Driver Phone (MH 01 AB 1234)" />
+          <input type="text" class="form-input" id="input-device-name" placeholder="e.g. Driver Phone (MH 12 AB 1234)" value="Driver Mobile" />
         </div>
 
         <div class="form-group">
-          <label class="form-label">Highway Route Corridor (Requirement #4)</label>
-          <select class="form-input" id="select-route-preset">
-            <option value="mumbai-pune">Mumbai ➔ Pune Expressway (NH 48)</option>
-            <option value="delhi-agra">Delhi ➔ Agra (Yamuna Expressway)</option>
-            <option value="bangalore-mysore">Bengaluru ➔ Mysuru Expressway (NH 275)</option>
-            <option value="custom">Custom Location / Local City Route</option>
-          </select>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label">Journey Start Location</label>
-          <input type="text" class="form-input" id="input-start-name" value="Mumbai (BKC Hub)" />
+          <label class="form-label">Journey Start Location (Origin)</label>
+          <div style="display: flex; gap: 6px;">
+            <input type="text" class="form-input" id="input-start-name" placeholder="e.g. Current Location or Katraj, Pune" value="Current Location" style="flex: 1;" />
+            <button type="button" class="btn btn-outline" id="btn-dashboard-gps" style="padding: 0 10px; font-size: 0.78rem; white-space: nowrap; border-color: #38bdf8; color: #38bdf8;">📍 GPS</button>
+          </div>
         </div>
 
         <div class="form-group">
           <label class="form-label">Journey Destination</label>
-          <input type="text" class="form-input" id="input-end-name" value="Pune (Hinjawadi IT Park)" />
+          <input type="text" class="form-input" id="input-end-name" placeholder="e.g. VIT Pune, Swargate, Shivaji Nagar, etc." />
         </div>
 
-        <button class="btn btn-primary" id="btn-create-journey">
-          🚀 Start Journey & Draw Planned Route
+        <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 0.8rem; color: #94a3b8;">
+          <input type="checkbox" id="check-auto-gmaps" checked style="accent-color: #0284c7;" />
+          <label for="check-auto-gmaps" style="cursor: pointer;">Launch Google Maps navigation for driver</label>
+        </div>
+
+        <button class="btn btn-primary" id="btn-create-journey" style="margin-bottom: 8px;">
+          🚀 Start Journey & Track Device
         </button>
+
+        <a id="btn-open-gmaps" href="#" target="_blank" class="btn btn-outline" style="display: none; border-color: #4285F4; color: #4285F4; font-weight: 700; text-align: center; text-decoration: none; margin-top: 4px;">
+          🗺️ Open Route in Google Maps Navigation
+        </a>
       </div>
 
       <!-- Real Phone Pairing (QR Code) -->
@@ -663,42 +665,31 @@
     let lastKnownCoords = null;
     let cachedPoliceStation = null;
 
-    // Preset Coordinates for instant demonstration
-    const PRESETS = {
-      'mumbai-pune': {
-        startName: 'Mumbai (BKC Terminal)',
-        endName: 'Pune (Hinjawadi Phase 1)',
-        startCoords: [19.0607, 72.8647],
-        endCoords: [18.5913, 73.7389]
-      },
-      'delhi-agra': {
-        startName: 'Delhi (India Gate)',
-        endName: 'Agra (Taj Corridor NH19)',
-        startCoords: [28.6129, 77.2295],
-        endCoords: [27.1767, 78.0081]
-      },
-      'bangalore-mysore': {
-        startName: 'Bengaluru (Kengeri Hub)',
-        endName: 'Mysuru (Suburban Terminal)',
-        startCoords: [12.9177, 77.4837],
-        endCoords: [12.2958, 76.6394]
-      },
-      'custom': {
-        startName: 'Current Origin',
-        endName: 'Designated Destination',
-        startCoords: null,
-        endCoords: null
-      }
-    };
+    let customStartCoords = null;
 
-    // Preset dropdown handler
-    document.getElementById('select-route-preset').addEventListener('change', (e) => {
-      const preset = PRESETS[e.target.value];
-      if (preset && preset.startName) {
-        document.getElementById('input-start-name').value = preset.startName;
-        document.getElementById('input-end-name').value = preset.endName;
-      }
-    });
+    // GPS Auto-detect button on dashboard
+    const btnDashGps = document.getElementById('btn-dashboard-gps');
+    if (btnDashGps) {
+      btnDashGps.addEventListener('click', () => {
+        if (!navigator.geolocation) {
+          alert('Geolocation not supported by your browser.');
+          return;
+        }
+        btnDashGps.textContent = '⏳ Locating...';
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            customStartCoords = [pos.coords.latitude, pos.coords.longitude];
+            document.getElementById('input-start-name').value = `Current Location (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)})`;
+            btnDashGps.textContent = '✅ Got GPS';
+          },
+          (err) => {
+            alert('Could not get GPS location: ' + err.message);
+            btnDashGps.textContent = '📍 GPS';
+          },
+          { enableHighAccuracy: true, timeout: 8000 }
+        );
+      });
+    }
 
     // Initialize Leaflet Map
     function initMap() {
@@ -779,49 +770,79 @@
     });
 
     // -------------------------------------------------------------
-    // Create New Journey with Planned Highway Route & Phone Number
+    // Create New Journey with Custom User Details & Google Maps
     // -------------------------------------------------------------
     document.getElementById('btn-create-journey').addEventListener('click', async () => {
-      const deviceName = document.getElementById('input-device-name').value;
+      const deviceName = document.getElementById('input-device-name').value.trim() || 'My Mobile Phone';
       const phoneNumber = document.getElementById('input-phone-number').value.trim();
-      const startName = document.getElementById('input-start-name').value;
-      const endName = document.getElementById('input-end-name').value;
-      const presetKey = document.getElementById('select-route-preset').value;
-      const preset = PRESETS[presetKey] || PRESETS['mumbai-pune'];
+      const startName = document.getElementById('input-start-name').value.trim() || 'Current Location';
+      const endName = document.getElementById('input-end-name').value.trim();
 
-      let start_lat = preset.startCoords ? preset.startCoords[0] : 19.0760;
-      let start_lng = preset.startCoords ? preset.startCoords[1] : 72.8777;
-      let end_lat = preset.endCoords ? preset.endCoords[0] : 18.5204;
-      let end_lng = preset.endCoords ? preset.endCoords[1] : 73.8567;
+      if (!endName) {
+        alert('Please enter a Journey Destination!');
+        document.getElementById('input-end-name').focus();
+        return;
+      }
+
+      const btnCreate = document.getElementById('btn-create-journey');
+      btnCreate.disabled = true;
+      btnCreate.textContent = '⏳ Calculating Route & Setting Up...';
 
       try {
+        const payload = {
+          device_name: deviceName,
+          phone_number: phoneNumber,
+          start_name: startName,
+          end_name: endName
+        };
+
+        if (customStartCoords) {
+          payload.start_lat = customStartCoords[0];
+          payload.start_lng = customStartCoords[1];
+        }
+
         const res = await fetch('/api/journey/start', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            device_name: deviceName,
-            phone_number: phoneNumber,
-            start_name: startName,
-            end_name: endName,
-            start_lat: start_lat,
-            start_lng: start_lng,
-            end_lat: end_lat,
-            end_lng: end_lng
-          })
+          body: JSON.stringify(payload)
         });
         const data = await res.json();
+
         if (data.success) {
           activeJourneyId = data.journey_id;
           setupPairingUI(activeJourneyId, phoneNumber);
+
           if (data.planned_route && data.planned_route.length > 0) {
             renderPlannedRoute(data.planned_route);
           }
+
+          // Show & configure Google Maps Navigation button
+          const gmapsBtn = document.getElementById('btn-open-gmaps');
+          if (gmapsBtn && data.google_maps_url) {
+            gmapsBtn.href = data.google_maps_url;
+            gmapsBtn.style.display = 'block';
+          }
+
+          // Automatically launch Google Maps navigation if enabled
+          const autoGmaps = document.getElementById('check-auto-gmaps');
+          if (autoGmaps && autoGmaps.checked && data.google_maps_url) {
+            window.open(data.google_maps_url, '_blank');
+          }
+
           startTrackingLoop();
-          // Initial police lookup near starting city
-          fetchNearestPolice(start_lat, start_lng);
+
+          // Initial police lookup
+          const sLat = payload.start_lat || (data.planned_route && data.planned_route[0] ? data.planned_route[0][0] : 18.5204);
+          const sLng = payload.start_lng || (data.planned_route && data.planned_route[0] ? data.planned_route[0][1] : 73.8567);
+          fetchNearestPolice(sLat, sLng);
+        } else {
+          alert('Failed to initialize journey: ' + (data.error || 'Unknown error'));
         }
       } catch (err) {
         alert('Failed to initialize journey: ' + err.message);
+      } finally {
+        btnCreate.disabled = false;
+        btnCreate.textContent = '🚀 Start Journey & Track Device';
       }
     });
 
@@ -1261,6 +1282,13 @@
           setupPairingUI(activeJourneyId, data.journey.phone_number);
           updateDashboardView(data);
           startTrackingLoop();
+          if (data.journey.google_maps_url) {
+            const gmapsBtn = document.getElementById('btn-open-gmaps');
+            if (gmapsBtn) {
+              gmapsBtn.href = data.journey.google_maps_url;
+              gmapsBtn.style.display = 'block';
+            }
+          }
           if (data.locations && data.locations.length > 0) {
             fetchNearestPolice(data.locations[data.locations.length - 1].lat, data.locations[data.locations.length - 1].lng);
           }

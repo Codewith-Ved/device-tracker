@@ -299,6 +299,45 @@
     <span class="badge badge-online" id="connection-badge">Connecting...</span>
   </div>
 
+  <!-- Google Maps Turn-by-Turn Navigation Launch Button -->
+  <a id="btn-open-gmaps-mobile" href="https://www.google.com/maps/dir/?api=1&origin={{ (journey.start_name or 'Current Location')|urlencode }}&destination={{ (journey.end_name or '')|urlencode }}&travelmode=driving" target="_blank" class="btn" style="background: linear-gradient(135deg, #1a73e8 0%, #0d47a1 100%); color: white; margin-bottom: 12px; font-weight: 800; font-size: 0.95rem; display: {% if journey.end_name %}flex{% else %}none{% endif %}; align-items: center; justify-content: center; gap: 8px; text-decoration: none; padding: 13px; border-radius: 10px; box-shadow: 0 4px 15px rgba(26, 115, 232, 0.4);">
+    <span>🗺️ Navigate in Google Maps (Turn-by-Turn)</span>
+  </a>
+
+  <!-- Mobile Custom Journey Input Form -->
+  <div id="mobile-journey-card" style="background: #1e293b; border: 2px solid #0284c7; border-radius: 12px; padding: 14px; margin-bottom: 14px; {% if journey.end_name %}display: none;{% endif %}">
+    <div style="font-weight: 800; color: #38bdf8; font-size: 0.95rem; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center;">
+      <span>🚗 Enter Journey Details</span>
+      <span style="font-size: 0.75rem; color: #94a3b8;">Route & Maps</span>
+    </div>
+
+    <div style="margin-bottom: 8px;">
+      <label style="font-size: 0.72rem; color: #94a3b8; display: block; margin-bottom: 4px;">Phone Number (Device to Track)</label>
+      <input type="tel" id="mobile-phone-input" value="{{ journey.phone_number }}" placeholder="e.g. 9284523963" style="width: 100%; box-sizing: border-box; background: #0f172a; border: 1px solid #334155; border-radius: 6px; color: white; padding: 8px 10px; font-size: 0.9rem;" />
+    </div>
+
+    <div style="margin-bottom: 8px;">
+      <label style="font-size: 0.72rem; color: #94a3b8; display: block; margin-bottom: 4px;">Starting Point (Origin)</label>
+      <div style="display: flex; gap: 6px;">
+        <input type="text" id="mobile-start-input" value="{{ journey.start_name or 'Current Location' }}" placeholder="Current Location or Address" style="flex: 1; box-sizing: border-box; background: #0f172a; border: 1px solid #334155; border-radius: 6px; color: white; padding: 8px 10px; font-size: 0.9rem;" />
+        <button type="button" id="mobile-gps-btn" style="background: #0284c7; color: white; border: none; border-radius: 6px; padding: 0 10px; font-size: 0.8rem; font-weight: 700; white-space: nowrap;">📍 GPS</button>
+      </div>
+    </div>
+
+    <div style="margin-bottom: 12px;">
+      <label style="font-size: 0.72rem; color: #94a3b8; display: block; margin-bottom: 4px;">Destination</label>
+      <input type="text" id="mobile-dest-input" value="{{ journey.end_name }}" placeholder="e.g. VIT Pune, Swargate, etc." style="width: 100%; box-sizing: border-box; background: #0f172a; border: 1px solid #334155; border-radius: 6px; color: white; padding: 8px 10px; font-size: 0.9rem;" />
+    </div>
+
+    <button id="mobile-start-journey-btn" class="btn btn-primary" style="width: 100%; padding: 12px; font-size: 0.95rem; font-weight: 800; background: linear-gradient(135deg, #0284c7 0%, #2563eb 100%);">
+      🚀 Start Tracking & Open Google Maps
+    </button>
+  </div>
+
+  <div style="text-align: right; margin-bottom: 10px; {% if not journey.end_name %}display: none;{% endif %}" id="mobile-edit-toggle-container">
+    <button id="btn-toggle-journey-edit" style="background: none; border: none; color: #38bdf8; font-size: 0.75rem; text-decoration: underline; cursor: pointer;">✏️ Change Destination / Plan New Journey</button>
+  </div>
+
   <div class="journey-card" style="border: 2px solid #0284c7; background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);">
     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
       <div style="display: flex; align-items: center; gap: 8px;">
@@ -402,7 +441,7 @@
   </button>
 
   <script>
-    const JOURNEY_ID = "{{ journey.id }}";
+    let JOURNEY_ID = "{{ journey.id }}";
     let watchId = null;
     let wakeLock = null;
     let pingCount = 0;
@@ -865,6 +904,111 @@
           };
           sendPing(payload);
         }, 2200);
+      });
+    }
+
+    // Mobile Journey Form & Google Maps Redirection
+    let mobileStartCoords = null;
+    const mobileGpsBtn = document.getElementById('mobile-gps-btn');
+    if (mobileGpsBtn) {
+      mobileGpsBtn.addEventListener('click', () => {
+        if (!navigator.geolocation) return alert('GPS not supported');
+        mobileGpsBtn.textContent = '⏳ ...';
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            mobileStartCoords = [pos.coords.latitude, pos.coords.longitude];
+            document.getElementById('mobile-start-input').value = `Current Location (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)})`;
+            mobileGpsBtn.textContent = '✅ GPS';
+          },
+          (err) => {
+            alert('GPS error: ' + err.message);
+            mobileGpsBtn.textContent = '📍 GPS';
+          },
+          { enableHighAccuracy: true, timeout: 8000 }
+        );
+      });
+    }
+
+    const btnToggleEdit = document.getElementById('btn-toggle-journey-edit');
+    if (btnToggleEdit) {
+      btnToggleEdit.addEventListener('click', () => {
+        const card = document.getElementById('mobile-journey-card');
+        card.style.display = card.style.display === 'none' ? 'block' : 'none';
+      });
+    }
+
+    const mobileStartBtn = document.getElementById('mobile-start-journey-btn');
+    if (mobileStartBtn) {
+      mobileStartBtn.addEventListener('click', async () => {
+        const phone = document.getElementById('mobile-phone-input').value.trim();
+        const startName = document.getElementById('mobile-start-input').value.trim() || 'Current Location';
+        const destName = document.getElementById('mobile-dest-input').value.trim();
+
+        if (!destName) {
+          alert('Please enter your Destination!');
+          document.getElementById('mobile-dest-input').focus();
+          return;
+        }
+
+        mobileStartBtn.disabled = true;
+        mobileStartBtn.textContent = '⏳ Starting Journey...';
+
+        try {
+          const payload = {
+            device_name: 'Mobile Phone',
+            phone_number: phone,
+            start_name: startName,
+            end_name: destName
+          };
+
+          if (mobileStartCoords) {
+            payload.start_lat = mobileStartCoords[0];
+            payload.start_lng = mobileStartCoords[1];
+          }
+
+          const res = await fetch('/api/journey/start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json();
+
+          if (data.success) {
+            JOURNEY_ID = data.journey_id;
+            // Update route points display
+            const routePoints = document.querySelector('.route-points');
+            if (routePoints) {
+              routePoints.innerHTML = `<span style="color: #f8fafc;">${startName}</span><span class="arrow">➔</span><span style="color: #f8fafc;">${destName}</span>`;
+            }
+
+            // Update & show Google Maps Navigation button
+            const gmapsBtn = document.getElementById('btn-open-gmaps-mobile');
+            if (gmapsBtn && data.google_maps_url) {
+              gmapsBtn.href = data.google_maps_url;
+              gmapsBtn.style.display = 'flex';
+            }
+
+            // Hide the edit card
+            document.getElementById('mobile-journey-card').style.display = 'none';
+            const toggleContainer = document.getElementById('mobile-edit-toggle-container');
+            if (toggleContainer) toggleContainer.style.display = 'block';
+
+            // Start hardware GPS tracking
+            startWatchingLocation(false);
+
+            // Redirect / Launch Google Maps navigation
+            if (data.google_maps_url) {
+              window.location.href = data.google_maps_url;
+            }
+          } else {
+            alert('Error: ' + (data.error || 'Failed to start journey'));
+          }
+        } catch (err) {
+          alert('Error: ' + err.message);
+        } finally {
+          mobileStartBtn.disabled = false;
+          mobileStartBtn.textContent = '🚀 Start Tracking & Open Google Maps';
+        }
       });
     }
 

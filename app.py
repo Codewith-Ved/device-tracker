@@ -6,6 +6,7 @@ import time
 import socket
 import math
 import re
+import ssl
 import urllib.request
 import urllib.parse
 from datetime import datetime
@@ -88,6 +89,38 @@ def calculate_min_distance_to_route(plat, plon, route_coords):
             if min_d < 10.0:  # Early exit if virtually on top of the line
                 break
     return min_d if min_d != float('inf') else 0.0
+
+def geocode_location(query):
+    """
+    Geocodes a place name (address, city, landmark) using OpenStreetMap Nominatim.
+    Returns (lat, lng, display_name) or None if unresolvable.
+    """
+    if not query or not query.strip():
+        return None
+    cleaned = query.strip()
+    # Check if query is already numeric coordinates, e.g. "18.5204, 73.8567"
+    if ',' in cleaned:
+        parts = cleaned.replace(';', ',').split(',')
+        if len(parts) == 2:
+            try:
+                lat = float(parts[0].strip())
+                lng = float(parts[1].strip())
+                if -90 <= lat <= 90 and -180 <= lng <= 180:
+                    return lat, lng, cleaned
+            except ValueError:
+                pass
+
+    url = f"https://nominatim.openstreetmap.org/search?q={urllib.parse.quote(cleaned)}&format=json&limit=1"
+    try:
+        ctx = ssl._create_unverified_context()
+        req = urllib.request.Request(url, headers={'User-Agent': 'DeviceTrackerApp/1.0 (device-tracker-ved)'})
+        with urllib.request.urlopen(req, timeout=3.5, context=ctx) as resp:
+            data = json.loads(resp.read().decode())
+            if data and len(data) > 0:
+                return float(data[0]['lat']), float(data[0]['lon']), data[0].get('display_name', cleaned)
+    except Exception:
+        pass
+    return None
 
 def fetch_or_interpolate_route(start_lat, start_lng, end_lat, end_lng):
     """
@@ -185,6 +218,13 @@ def init_db():
         except Exception:
             pass
 
+    # Clean up legacy preset journeys (Mumbai, Delhi, Bangalore, Agra, etc.)
+    try:
+        cursor.execute("DELETE FROM journeys WHERE start_name LIKE '%Mumbai%' OR start_name LIKE '%Delhi%' OR start_name LIKE '%Bengaluru%' OR end_name LIKE '%Agra%' OR device_name LIKE '%Prof Demo%'")
+        cursor.execute("DELETE FROM locations WHERE journey_id NOT IN (SELECT id FROM journeys)")
+    except Exception:
+        pass
+
     conn.commit()
     conn.close()
 
@@ -254,35 +294,19 @@ def track_universal():
     if norm_phone:
         cursor.execute("SELECT * FROM journeys WHERE phone_number LIKE ? AND status = 'active' ORDER BY created_at DESC LIMIT 1", (f"%{norm_phone}%",))
         journey = cursor.fetchone()
-        if not journey:
-            # Auto-create active journey specifically for this phone number
-            journey_id = f"journey-{int(time.time())}"
-            start_lat, start_lng = 19.0760, 72.8777
-            end_lat, end_lng = 18.5204, 73.8567
-            route_coords = fetch_or_interpolate_route(start_lat, start_lng, end_lat, end_lng)
-            cursor.execute('''
-                INSERT INTO journeys (id, device_name, phone_number, start_name, end_name,
-                                       start_lat, start_lng, end_lat, end_lng, planned_route_json, status)
-                VALUES (?, ?, ?, 'Mumbai (BKC Hub)', 'Pune (Hinjawadi)', ?, ?, ?, ?, ?, 'active')
-            ''', (journey_id, f"Mobile ({phone_param})", phone_param, start_lat, start_lng, end_lat, end_lng, json.dumps(route_coords)))
-            conn.commit()
-            cursor.execute("SELECT * FROM journeys WHERE id = ?", (journey_id,))
-            journey = cursor.fetchone()
 
     if not journey:
         cursor.execute("SELECT * FROM journeys WHERE status = 'active' ORDER BY created_at DESC LIMIT 1")
         journey = cursor.fetchone()
 
     if not journey:
+        # Create a fresh pending journey for user to enter their custom details
         journey_id = f"journey-{int(time.time())}"
-        start_lat, start_lng = 19.0760, 72.8777
-        end_lat, end_lng = 18.5204, 73.8567
-        route_coords = fetch_or_interpolate_route(start_lat, start_lng, end_lat, end_lng)
         cursor.execute('''
             INSERT INTO journeys (id, device_name, phone_number, start_name, end_name,
                                    start_lat, start_lng, end_lat, end_lng, planned_route_json, status)
-            VALUES (?, 'My Mobile Phone', ?, 'Start Point', 'Destination', ?, ?, ?, ?, ?, 'active')
-        ''', (journey_id, norm_phone or 'Not Specified', start_lat, start_lng, end_lat, end_lng, json.dumps(route_coords)))
+            VALUES (?, ?, ?, '', '', NULL, NULL, NULL, NULL, '[]', 'active')
+        ''', (journey_id, f"Mobile ({phone_param or 'Phone'})", phone_param))
         conn.commit()
         cursor.execute("SELECT * FROM journeys WHERE id = ?", (journey_id,))
         journey = cursor.fetchone()
@@ -325,37 +349,56 @@ def server_info():
 @app.route('/api/journey/start', methods=['POST'])
 def start_journey():
     data = request.json or {}
-    device_name = data.get('device_name', 'My Mobile Phone')
+    device_name = data.get('device_name', '').strip() or 'My Mobile Phone'
     phone_number = data.get('phone_number', '').strip()
-    start_name = data.get('start_name', 'Start Point')
-    end_name = data.get('end_name', 'Destination')
+    start_name = data.get('start_name', '').strip() or 'Current Location'
+    end_name = data.get('end_name', '').strip() or 'Destination'
     start_lat = data.get('start_lat')
     end_lat = data.get('end_lat')
     start_lng = data.get('start_lng')
     end_lng = data.get('end_lng')
     planned_route_json = data.get('planned_route_json')
 
-    # Parse coordinates safely
-    try:
-        if start_lat is not None and start_lng is not None and end_lat is not None and end_lng is not None:
-            start_lat = float(start_lat)
-            start_lng = float(start_lng)
-            end_lat = float(end_lat)
-            end_lng = float(end_lng)
-        else:
-            # Default to Mumbai -> Pune highway corridor preset
-            start_lat, start_lng = 19.0760, 72.8777
-            end_lat, end_lng = 18.5204, 73.8567
-    except (ValueError, TypeError):
-        start_lat, start_lng = 19.0760, 72.8777
-        end_lat, end_lng = 18.5204, 73.8567
+    # Geocode if coordinates not passed or are None
+    if start_lat is None or start_lng is None:
+        geo = geocode_location(start_name)
+        if geo:
+            start_lat, start_lng = geo[0], geo[1]
 
-    # If route JSON is missing, generate the highway route!
+    if end_lat is None or end_lng is None:
+        geo = geocode_location(end_name)
+        if geo:
+            end_lat, end_lng = geo[0], geo[1]
+
+    # Convert to float or fallback safely if unresolvable
+    try:
+        start_lat = float(start_lat) if start_lat is not None else 18.5204
+        start_lng = float(start_lng) if start_lng is not None else 73.8567
+    except (ValueError, TypeError):
+        start_lat, start_lng = 18.5204, 73.8567
+
+    try:
+        end_lat = float(end_lat) if end_lat is not None else 18.5314
+        end_lng = float(end_lng) if end_lng is not None else 73.8446
+    except (ValueError, TypeError):
+        end_lat, end_lng = 18.5314, 73.8446
+
+    # If route JSON is missing, generate the road/highway route!
     if not planned_route_json:
         route_coords = fetch_or_interpolate_route(start_lat, start_lng, end_lat, end_lng)
         planned_route_json = json.dumps(route_coords)
+    else:
+        try:
+            route_coords = json.loads(planned_route_json) if isinstance(planned_route_json, str) else planned_route_json
+        except Exception:
+            route_coords = fetch_or_interpolate_route(start_lat, start_lng, end_lat, end_lng)
 
     journey_id = f"journey-{int(time.time())}"
+
+    # Google Maps Universal Navigation URL
+    origin_param = urllib.parse.quote(start_name) if start_name and start_name.lower() != 'current location' else f"{start_lat},{start_lng}"
+    dest_param = urllib.parse.quote(end_name)
+    google_maps_url = f"https://www.google.com/maps/dir/?api=1&origin={origin_param}&destination={dest_param}&travelmode=driving"
 
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
@@ -364,7 +407,7 @@ def start_journey():
                                start_lat, start_lng, end_lat, end_lng, planned_route_json, status)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')
     ''', (journey_id, device_name, phone_number, start_name, end_name,
-          start_lat, start_lng, end_lat, end_lng, planned_route_json))
+          start_lat, start_lng, end_lat, end_lng, json.dumps(route_coords)))
     conn.commit()
     conn.close()
 
@@ -374,7 +417,20 @@ def start_journey():
         'journey_id': journey_id,
         'tracking_url': f"/track/{journey_id}",
         'phone_tracking_url': f"/track{phone_param}",
-        'planned_route': json.loads(planned_route_json) if planned_route_json else []
+        'google_maps_url': google_maps_url,
+        'planned_route': route_coords,
+        'journey': {
+            'id': journey_id,
+            'device_name': device_name,
+            'phone_number': phone_number,
+            'start_name': start_name,
+            'end_name': end_name,
+            'start_lat': start_lat,
+            'start_lng': start_lng,
+            'end_lat': end_lat,
+            'end_lng': end_lng,
+            'google_maps_url': google_maps_url
+        }
     })
 
 @app.route('/api/journey/<journey_id>')
@@ -401,7 +457,10 @@ def get_journey(journey_id):
     conn.close()
 
     journey_dict = dict(journey)
-    
+    origin_param = urllib.parse.quote(journey_dict.get('start_name') or 'Current Location')
+    dest_param = urllib.parse.quote(journey_dict.get('end_name') or '')
+    journey_dict['google_maps_url'] = f"https://www.google.com/maps/dir/?api=1&origin={origin_param}&destination={dest_param}&travelmode=driving"
+
     # Parse planned route if available
     planned_route = []
     if journey_dict.get('planned_route_json'):
@@ -456,17 +515,14 @@ def get_journey_by_phone(phone):
     """, (f"%{norm}%",))
     row = cursor.fetchone()
 
-    # If no journey exists yet for this phone number, automatically create one so the user can track immediately!
     if not row:
+        # Create a fresh pending journey for user to enter their custom destination
         journey_id = f"journey-{int(time.time())}"
-        start_lat, start_lng = 19.0760, 72.8777
-        end_lat, end_lng = 18.5204, 73.8567
-        route_coords = fetch_or_interpolate_route(start_lat, start_lng, end_lat, end_lng)
         cursor.execute('''
             INSERT INTO journeys (id, device_name, phone_number, start_name, end_name,
                                    start_lat, start_lng, end_lat, end_lng, planned_route_json, status)
-            VALUES (?, ?, ?, 'Mumbai (BKC Hub)', 'Pune (Hinjawadi)', ?, ?, ?, ?, ?, 'active')
-        ''', (journey_id, f"Mobile ({phone})", phone, start_lat, start_lng, end_lat, end_lng, json.dumps(route_coords)))
+            VALUES (?, ?, ?, '', '', NULL, NULL, NULL, NULL, '[]', 'active')
+        ''', (journey_id, f"Mobile ({phone})", phone))
         conn.commit()
         journey_id_to_return = journey_id
     else:
@@ -474,6 +530,24 @@ def get_journey_by_phone(phone):
 
     conn.close()
     return get_journey(journey_id_to_return)
+
+@app.route('/api/geocode')
+def api_geocode():
+    query = request.args.get('q', '').strip()
+    res = geocode_location(query)
+    if res:
+        return jsonify({'success': True, 'lat': res[0], 'lng': res[1], 'display_name': res[2]})
+    return jsonify({'success': False, 'error': 'Location not found'}), 404
+
+@app.route('/api/journeys/reset', methods=['POST'])
+def reset_journeys():
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM locations")
+    cursor.execute("DELETE FROM journeys")
+    conn.commit()
+    conn.close()
+    return jsonify({'success': True, 'message': 'All journeys cleared'})
 
 @app.route('/api/journey/latest')
 def get_latest_journey():
